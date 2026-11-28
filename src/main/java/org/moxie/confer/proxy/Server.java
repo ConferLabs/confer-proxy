@@ -11,6 +11,8 @@ public class Server {
   private Server() {}
 
   public static void main(String[] argv) {
+    System.setProperty("ai.djl.offline", "true");
+
     SLF4JBridgeHandler.removeHandlersForRootLogger();
     SLF4JBridgeHandler.install();
 
