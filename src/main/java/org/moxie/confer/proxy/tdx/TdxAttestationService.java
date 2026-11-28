@@ -21,17 +21,20 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.KeyPair;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 
 public class TdxAttestationService extends AttestationService {
 
   private static final Logger log = LoggerFactory.getLogger(TdxAttestationService.class);
 
-  private final ManifestInfo manifestInfo;
+  private final ManifestInfo           manifestInfo;
+  private final ItaSigningCertificates itaSigningCertificates;
 
-  public TdxAttestationService(KeyPair serverKeyPair, HttpClient httpClient, ObjectMapper mapper, Config config, ManifestInfo manifestInfo) {
+  public TdxAttestationService(KeyPair serverKeyPair, HttpClient httpClient, ObjectMapper mapper, Config config, ManifestInfo manifestInfo, ItaSigningCertificates itaSigningCertificates) {
     super(serverKeyPair, httpClient, mapper, config);
-    this.manifestInfo = manifestInfo;
+    this.manifestInfo           = manifestInfo;
+    this.itaSigningCertificates = itaSigningCertificates;
   }
 
   @Override
@@ -54,7 +57,9 @@ public class TdxAttestationService extends AttestationService {
       Map<String, Object> itaResponse = mapper.readValue(body, Map.class);
       String              jwt         = (String) itaResponse.get("token");
 
-      return new IntelAttestationResponse(jwt, manifestInfo.manifest(), manifestInfo.manifestBundle());
+      List<String> certificateChain = itaSigningCertificates.getCertificateChain(jwt).orElse(null);
+
+      return new IntelAttestationResponse(jwt, manifestInfo.manifest(), manifestInfo.manifestBundle(), certificateChain);
     } catch (IOException | InterruptedException e) {
       throw new AttestationException(e);
     }

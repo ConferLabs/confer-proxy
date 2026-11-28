@@ -9,6 +9,7 @@ import org.moxie.confer.proxy.attestation.AttestationService;
 import org.moxie.confer.proxy.config.Config;
 import org.moxie.confer.proxy.config.ManifestInfo;
 import org.moxie.confer.proxy.sevsnp.SevSnpAttestationService;
+import org.moxie.confer.proxy.tdx.ItaSigningCertificates;
 import org.moxie.confer.proxy.tdx.TdxAttestationService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -51,7 +52,7 @@ public class AttestationServiceProducer {
   @Produces
   @ApplicationScoped
   public AttestationService produceAttestationService() {
-    TdxAttestationService tdxService = new TdxAttestationService(serverKeyPair, httpClient, mapper, config, manifestInfo);
+    TdxAttestationService tdxService = new TdxAttestationService(serverKeyPair, httpClient, mapper, config, manifestInfo, new ItaSigningCertificates(httpClient, mapper));
 
     if (tdxService.isPlatformSupported()) {
       log.info("TDX platform detected");

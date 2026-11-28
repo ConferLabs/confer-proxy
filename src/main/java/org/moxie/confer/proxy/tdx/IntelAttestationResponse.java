@@ -1,17 +1,25 @@
 package org.moxie.confer.proxy.tdx;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import org.moxie.confer.proxy.attestation.AttestationResponse;
 
-public class IntelAttestationResponse implements AttestationResponse {
-  private final String attestation;
-  private final String manifest;
-  private final String manifestBundle;
+import java.util.List;
 
-  public IntelAttestationResponse(String attestation, String manifest, String manifestBundle) {
-    this.attestation = attestation;
-    this.manifest = manifest;
-    this.manifestBundle = manifestBundle;
+public class IntelAttestationResponse implements AttestationResponse {
+  private final String       attestation;
+  private final String       manifest;
+  private final String       manifestBundle;
+  private final List<String> itaCertificateChain;
+
+  /**
+   * @param itaCertificateChain the token's signing certificate chain, or null to omit the field
+   */
+  public IntelAttestationResponse(String attestation, String manifest, String manifestBundle, List<String> itaCertificateChain) {
+    this.attestation         = attestation;
+    this.manifest            = manifest;
+    this.manifestBundle      = manifestBundle;
+    this.itaCertificateChain = itaCertificateChain;
   }
 
   @Override
@@ -36,5 +44,11 @@ public class IntelAttestationResponse implements AttestationResponse {
   @JsonProperty("manifestBundle")
   public String manifestBundle() {
     return manifestBundle;
+  }
+
+  @JsonProperty("itaCertificateChain")
+  @JsonInclude(JsonInclude.Include.NON_EMPTY)
+  public List<String> itaCertificateChain() {
+    return itaCertificateChain;
   }
 }
