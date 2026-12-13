@@ -66,7 +66,12 @@ public class WebSearchTool implements Tool {
   @Override
   public ToolResult execute(String arguments, ToolExecutionContext context) {
     try {
-      String                             query          = parseSearchQuery(arguments);
+      String query = parseSearchQuery(arguments);
+
+      if (query.isBlank()) {
+        return ToolResult.text("Error executing web search: the \"query\" argument is required");
+      }
+
       TavilySearchService.SearchResponse searchResponse = tavilySearch.search(query);
 
       return ToolResult.text(formatSearchResults(query, searchResponse));
@@ -78,7 +83,7 @@ public class WebSearchTool implements Tool {
 
   private String parseSearchQuery(String arguments) throws IOException {
     JsonNode argsNode = mapper.readTree(arguments);
-    return argsNode.get("query").asText();
+    return argsNode.path("query").asText();
   }
 
   private String formatSearchResults(String query, TavilySearchService.SearchResponse searchResponse) {

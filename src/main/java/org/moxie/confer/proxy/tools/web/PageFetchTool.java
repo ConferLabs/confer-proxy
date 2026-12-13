@@ -68,7 +68,12 @@ public class PageFetchTool implements Tool {
   @Override
   public ToolResult execute(String arguments, ToolExecutionContext context) {
     try {
-      List<String>                        urls            = parseUrls(arguments);
+      List<String> urls = parseUrls(arguments);
+
+      if (urls.isEmpty()) {
+        return ToolResult.text("Error fetching page content: the \"urls\" argument is required");
+      }
+
       TavilySearchService.ExtractResponse extractResponse = tavilySearch.extract(urls);
       String modelContent = formatExtractResults(urls, extractResponse);
 
@@ -81,7 +86,7 @@ public class PageFetchTool implements Tool {
 
   private List<String> parseUrls(String arguments) throws IOException {
     JsonNode argsNode = mapper.readTree(arguments);
-    JsonNode urlsNode = argsNode.get("urls");
+    JsonNode urlsNode = argsNode.path("urls");
 
     List<String> urls = new java.util.ArrayList<>();
     if (urlsNode.isArray()) {

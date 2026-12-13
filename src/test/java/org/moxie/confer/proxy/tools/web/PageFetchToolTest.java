@@ -17,6 +17,9 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -53,5 +56,15 @@ class PageFetchToolTest {
         rawContent.length(),
         clientResult.path("results").get(0).path("contentLength").asInt());
     assertTrue(result.images().isEmpty());
+  }
+
+  @Test
+  void returnsAnErrorToTheModelWhenTheUrlsAreMissing() {
+    PageFetchTool tool = new PageFetchTool(tavilySearch, new ObjectMapper());
+
+    ToolResult result = tool.execute("{}", new ToolExecutionContext(documentSession, workerWorkspace));
+
+    assertTrue(result.modelContent().startsWith("Error fetching page content"));
+    verify(tavilySearch, never()).extract(anyList());
   }
 }
