@@ -2,7 +2,6 @@ package org.moxie.confer.proxy.controllers;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.protobuf.ByteString;
-import com.southernstorm.noise.protocol.CipherState;
 import jakarta.websocket.RemoteEndpoint;
 import jakarta.websocket.Session;
 import org.junit.jupiter.api.BeforeEach;
@@ -12,6 +11,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.moxie.confer.proxy.attestation.AttestationService;
+import org.moxie.confer.proxy.noise.NoiseResponder;
 import org.moxie.confer.proxy.websocket.WebsocketConnectionContext;
 import org.moxie.confer.proxy.entities.WebsocketRequest;
 import org.moxie.confer.proxy.lifecycle.ManagedResource;
@@ -32,6 +32,7 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -62,7 +63,7 @@ class WebsocketControllerTest {
   private RemoteEndpoint.Basic basicRemote;
 
   @Mock
-  private CipherState mockCipher;
+  private NoiseResponder mockResponder;
 
   private ObjectMapper mapper;
   private TestableWebsocketController controller;
@@ -90,19 +91,14 @@ class WebsocketControllerTest {
       return null;
     }).when(basicRemote).sendBinary(any(ByteBuffer.class));
 
-    // Mock cipher to just copy input to output with fake 16-byte auth tag
-    lenient().when(mockCipher.encryptWithAd(isNull(), any(byte[].class), anyInt(), any(byte[].class), anyInt(), anyInt()))
+    // Mock responder to just copy the plaintext and append a fake 16-byte auth tag
+    lenient().when(mockResponder.encrypt(any(byte[].class)))
         .thenAnswer(invocation -> {
-          byte[] plaintext = invocation.getArgument(1);
-          int plaintextOffset = invocation.getArgument(2);
-          byte[] ciphertext = invocation.getArgument(3);
-          int ciphertextOffset = invocation.getArgument(4);
-          int length = invocation.getArgument(5);
-          System.arraycopy(plaintext, plaintextOffset, ciphertext, ciphertextOffset, length);
-          return length + 16;
+          byte[] plaintext = invocation.getArgument(0);
+          return Arrays.copyOf(plaintext, plaintext.length + 16);
         });
 
-    controller = new TestableWebsocketController(attestationService, mapper, mockCipher);
+    controller = new TestableWebsocketController(attestationService, mapper, mockResponder);
   }
 
   @Test
@@ -665,17 +661,17 @@ class WebsocketControllerTest {
    */
   private static class TestableWebsocketController extends WebsocketController {
 
-    TestableWebsocketController(AttestationService attestationService, ObjectMapper mapper, CipherState cipher) {
-      super(attestationService, mapper);
+    TestableWebsocketController(AttestationService attestationService, ObjectMapper mapper, NoiseResponder responder) {
+      super(null, attestationService, mapper);
 
-      // Use reflection to set the sendCipher field in parent class
+      // Use reflection to set the responder field in parent class
       try {
-        Field sendCipherField =
-            org.moxie.confer.proxy.websocket.NoiseConnectionWebsocket.class.getDeclaredField("sendCipher");
-        sendCipherField.setAccessible(true);
-        sendCipherField.set(this, cipher);
+        Field responderField =
+            org.moxie.confer.proxy.websocket.NoiseConnectionWebsocket.class.getDeclaredField("responder");
+        responderField.setAccessible(true);
+        responderField.set(this, responder);
       } catch (ReflectiveOperationException e) {
-        throw new RuntimeException("Failed to set mock cipher", e);
+        throw new RuntimeException("Failed to set mock responder", e);
       }
     }
 

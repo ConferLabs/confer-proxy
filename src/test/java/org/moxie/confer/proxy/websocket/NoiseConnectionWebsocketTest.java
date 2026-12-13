@@ -1,6 +1,5 @@
 package org.moxie.confer.proxy.websocket;
 
-import com.southernstorm.noise.protocol.CipherState;
 import jakarta.websocket.CloseReason;
 import jakarta.websocket.RemoteEndpoint;
 import jakarta.websocket.Session;
@@ -9,8 +8,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.moxie.confer.proxy.noise.NoiseResponder;
 
-import javax.crypto.ShortBufferException;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
@@ -40,7 +39,7 @@ class NoiseConnectionWebsocketTest {
   private RemoteEndpoint.Basic basicRemote;
 
   @Mock
-  private CipherState mockCipher;
+  private NoiseResponder mockResponder;
 
   private TestableNoiseConnectionWebsocket websocket;
   private List<ByteBuffer> sentMessages;
@@ -59,19 +58,14 @@ class NoiseConnectionWebsocketTest {
       return null;
     }).when(basicRemote).sendBinary(any(ByteBuffer.class));
 
-    // Mock cipher to just copy input to output with fake 16-byte auth tag
-    lenient().when(mockCipher.encryptWithAd(isNull(), any(byte[].class), anyInt(), any(byte[].class), anyInt(), anyInt()))
+    // Mock responder to just copy the plaintext and append a fake 16-byte auth tag
+    lenient().when(mockResponder.encrypt(any(byte[].class)))
         .thenAnswer(invocation -> {
-          byte[] plaintext = invocation.getArgument(1);
-          int plaintextOffset = invocation.getArgument(2);
-          byte[] ciphertext = invocation.getArgument(3);
-          int ciphertextOffset = invocation.getArgument(4);
-          int length = invocation.getArgument(5);
-          System.arraycopy(plaintext, plaintextOffset, ciphertext, ciphertextOffset, length);
-          return length + 16; // Add fake auth tag length
+          byte[] plaintext = invocation.getArgument(0);
+          return Arrays.copyOf(plaintext, plaintext.length + 16);
         });
 
-    websocket = new TestableNoiseConnectionWebsocket(mockCipher);
+    websocket = new TestableNoiseConnectionWebsocket(mockResponder);
   }
 
   @Test
@@ -241,7 +235,7 @@ class NoiseConnectionWebsocketTest {
     websocket.testSendMessage(session, testData);
 
     // Verify the cipher was called at least once
-    verify(mockCipher, atLeastOnce()).encryptWithAd(isNull(), any(byte[].class), anyInt(), any(byte[].class), anyInt(), anyInt());
+    verify(mockResponder, atLeastOnce()).encrypt(any(byte[].class));
   }
 
   @Test
@@ -261,19 +255,19 @@ class NoiseConnectionWebsocketTest {
   }
 
   /**
-   * Testable subclass that exposes sendMessage and allows injecting mock cipher
+   * Testable subclass that exposes sendMessage and allows injecting a mock responder
    */
   private static class TestableNoiseConnectionWebsocket extends NoiseConnectionWebsocket {
 
-    TestableNoiseConnectionWebsocket(CipherState cipher) {
-      super(null, null);
-      // Use reflection to set the sendCipher field
+    TestableNoiseConnectionWebsocket(NoiseResponder responder) {
+      super(null, null, null);
+      // Use reflection to set the responder field
       try {
-        java.lang.reflect.Field sendCipherField = NoiseConnectionWebsocket.class.getDeclaredField("sendCipher");
-        sendCipherField.setAccessible(true);
-        sendCipherField.set(this, cipher);
-      } catch (Exception e) {
-        throw new RuntimeException("Failed to set mock cipher", e);
+        java.lang.reflect.Field responderField = NoiseConnectionWebsocket.class.getDeclaredField("responder");
+        responderField.setAccessible(true);
+        responderField.set(this, responder);
+      } catch (ReflectiveOperationException e) {
+        throw new RuntimeException("Failed to set mock responder", e);
       }
     }
 

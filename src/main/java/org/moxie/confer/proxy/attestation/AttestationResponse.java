@@ -35,4 +35,13 @@ public interface AttestationResponse {
    * @return Manifest bundle JSON string
    */
   String manifestBundle();
+
+  /**
+   * Get the Noise key manifest JSON.
+   * Lists the server's static public key for each Noise protocol; the
+   * attestation binds its digest.
+   *
+   * @return Noise key manifest JSON string
+   */
+  String noiseKeys();
 }

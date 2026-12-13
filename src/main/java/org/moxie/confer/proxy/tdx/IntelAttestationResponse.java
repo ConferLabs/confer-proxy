@@ -10,15 +10,17 @@ public class IntelAttestationResponse implements AttestationResponse {
   private final String       attestation;
   private final String       manifest;
   private final String       manifestBundle;
+  private final String       noiseKeys;
   private final List<String> itaCertificateChain;
 
   /**
    * @param itaCertificateChain the token's signing certificate chain, or null to omit the field
    */
-  public IntelAttestationResponse(String attestation, String manifest, String manifestBundle, List<String> itaCertificateChain) {
+  public IntelAttestationResponse(String attestation, String manifest, String manifestBundle, String noiseKeys, List<String> itaCertificateChain) {
     this.attestation         = attestation;
     this.manifest            = manifest;
     this.manifestBundle      = manifestBundle;
+    this.noiseKeys           = noiseKeys;
     this.itaCertificateChain = itaCertificateChain;
   }
 
@@ -44,6 +46,12 @@ public class IntelAttestationResponse implements AttestationResponse {
   @JsonProperty("manifestBundle")
   public String manifestBundle() {
     return manifestBundle;
+  }
+
+  @Override
+  @JsonProperty("noiseKeys")
+  public String noiseKeys() {
+    return noiseKeys;
   }
 
   @JsonProperty("itaCertificateChain")

@@ -6,13 +6,13 @@ import org.moxie.confer.proxy.attestation.AttestationException;
 import org.moxie.confer.proxy.attestation.AttestationResponse;
 import org.moxie.confer.proxy.config.Config;
 import org.moxie.confer.proxy.config.ManifestInfo;
+import org.moxie.confer.proxy.noise.NoiseServerKeys;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.net.http.HttpClient;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.KeyPair;
 import java.time.Instant;
 
 /**
@@ -26,8 +26,8 @@ public class SevSnpAttestationService extends AttestationService {
 
   private final ManifestInfo manifestInfo;
 
-  public SevSnpAttestationService(KeyPair serverKeyPair, HttpClient httpClient, ObjectMapper mapper, Config config, ManifestInfo manifestInfo) {
-    super(serverKeyPair, httpClient, mapper, config);
+  public SevSnpAttestationService(NoiseServerKeys serverKeys, HttpClient httpClient, ObjectMapper mapper, Config config, ManifestInfo manifestInfo) {
+    super(serverKeys, httpClient, mapper, config);
     this.manifestInfo = manifestInfo;
   }
 
@@ -37,12 +37,12 @@ public class SevSnpAttestationService extends AttestationService {
   protected AttestationResponse generateAttestation() throws AttestationException {
     log.info("Generating SEV-SNP attestation report");
 
-    AttestationData attestation  = getAttestationData(getRawPublicKey());
+    AttestationData attestation  = getAttestationData(createReportData());
     String          base64Report = attestation.getBase64Quote();
 
     this.attestationGeneratedAt = Instant.now();
 
-    return new AmdAttestationResponse(base64Report, manifestInfo.manifest(), manifestInfo.manifestBundle());
+    return new AmdAttestationResponse(base64Report, manifestInfo.manifest(), manifestInfo.manifestBundle(), serverKeys.getManifest());
   }
 
   @Override

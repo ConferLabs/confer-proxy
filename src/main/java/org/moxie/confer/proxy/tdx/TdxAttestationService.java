@@ -9,6 +9,7 @@ import org.moxie.confer.proxy.attestation.AttestationResponse;
 import org.moxie.confer.proxy.attestation.AttestationService;
 import org.moxie.confer.proxy.config.Config;
 import org.moxie.confer.proxy.config.ManifestInfo;
+import org.moxie.confer.proxy.noise.NoiseServerKeys;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -19,7 +20,6 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.KeyPair;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -31,8 +31,8 @@ public class TdxAttestationService extends AttestationService {
   private final ManifestInfo           manifestInfo;
   private final ItaSigningCertificates itaSigningCertificates;
 
-  public TdxAttestationService(KeyPair serverKeyPair, HttpClient httpClient, ObjectMapper mapper, Config config, ManifestInfo manifestInfo, ItaSigningCertificates itaSigningCertificates) {
-    super(serverKeyPair, httpClient, mapper, config);
+  public TdxAttestationService(NoiseServerKeys serverKeys, HttpClient httpClient, ObjectMapper mapper, Config config, ManifestInfo manifestInfo, ItaSigningCertificates itaSigningCertificates) {
+    super(serverKeys, httpClient, mapper, config);
     this.manifestInfo           = manifestInfo;
     this.itaSigningCertificates = itaSigningCertificates;
   }
@@ -42,7 +42,7 @@ public class TdxAttestationService extends AttestationService {
     log.info("Generating TDX attestation");
 
     try {
-      AttestationData         attestation = getAttestationData(getRawPublicKey());
+      AttestationData         attestation = getAttestationData(createReportData());
       IntelAttestationRequest jwtRequest  = new IntelAttestationRequest(attestation.getBase64Quote());
 
       HttpResponse<String> jwtResponse = httpClient.send(HttpRequest.newBuilder(URI.create(config.getItaUrl() + "/appraisal/v1/attest"))
@@ -59,7 +59,7 @@ public class TdxAttestationService extends AttestationService {
 
       List<String> certificateChain = itaSigningCertificates.getCertificateChain(jwt).orElse(null);
 
-      return new IntelAttestationResponse(jwt, manifestInfo.manifest(), manifestInfo.manifestBundle(), certificateChain);
+      return new IntelAttestationResponse(jwt, manifestInfo.manifest(), manifestInfo.manifestBundle(), serverKeys.getManifest(), certificateChain);
     } catch (IOException | InterruptedException e) {
       throw new AttestationException(e);
     }

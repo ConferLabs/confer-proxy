@@ -18,9 +18,9 @@ class IntelAttestationResponseTest {
 
   @Test
   void serializesTheChainAsAStringArray() throws Exception {
-    JsonNode json = serialize(new IntelAttestationResponse("token", "manifest", "bundle", List.of("leaf", "intermediate", "root")));
+    JsonNode json = serialize(new IntelAttestationResponse("token", "manifest", "bundle", "keys", List.of("leaf", "intermediate", "root")));
 
-    assertEquals(Set.of("platform", "attestation", "manifest", "manifestBundle", "itaCertificateChain"), fieldNames(json));
+    assertEquals(Set.of("platform", "attestation", "manifest", "manifestBundle", "noiseKeys", "itaCertificateChain"), fieldNames(json));
     assertEquals("TDX", json.path("platform").asText());
     assertEquals("token", json.path("attestation").asText());
     assertEquals(List.of("leaf", "intermediate", "root"), strings(json.path("itaCertificateChain")));
@@ -28,10 +28,10 @@ class IntelAttestationResponseTest {
 
   @Test
   void omitsTheFieldWithoutAChain() throws Exception {
-    assertEquals(Set.of("platform", "attestation", "manifest", "manifestBundle"),
-                 fieldNames(serialize(new IntelAttestationResponse("token", "manifest", "bundle", null))));
-    assertEquals(Set.of("platform", "attestation", "manifest", "manifestBundle"),
-                 fieldNames(serialize(new IntelAttestationResponse("token", "manifest", "bundle", List.of()))));
+    assertEquals(Set.of("platform", "attestation", "manifest", "manifestBundle", "noiseKeys"),
+                 fieldNames(serialize(new IntelAttestationResponse("token", "manifest", "bundle", "keys", null))));
+    assertEquals(Set.of("platform", "attestation", "manifest", "manifestBundle", "noiseKeys"),
+                 fieldNames(serialize(new IntelAttestationResponse("token", "manifest", "bundle", "keys", List.of()))));
   }
 
   private JsonNode serialize(IntelAttestationResponse response) throws Exception {

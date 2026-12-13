@@ -8,11 +8,13 @@ public class AmdAttestationResponse implements AttestationResponse {
   private final String attestation;
   private final String manifest;
   private final String manifestBundle;
+  private final String noiseKeys;
 
-  public AmdAttestationResponse(String attestation, String manifest, String manifestBundle) {
+  public AmdAttestationResponse(String attestation, String manifest, String manifestBundle, String noiseKeys) {
     this.attestation = attestation;
     this.manifest = manifest;
     this.manifestBundle = manifestBundle;
+    this.noiseKeys = noiseKeys;
   }
 
   @Override
@@ -37,5 +39,11 @@ public class AmdAttestationResponse implements AttestationResponse {
   @JsonProperty("manifestBundle")
   public String manifestBundle() {
     return manifestBundle;
+  }
+
+  @Override
+  @JsonProperty("noiseKeys")
+  public String noiseKeys() {
+    return noiseKeys;
   }
 }

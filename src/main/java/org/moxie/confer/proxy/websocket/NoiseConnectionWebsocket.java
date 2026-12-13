@@ -1,23 +1,20 @@
 package org.moxie.confer.proxy.websocket;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.southernstorm.noise.protocol.CipherState;
-import com.southernstorm.noise.protocol.CipherStatePair;
-import com.southernstorm.noise.protocol.HandshakeState;
 import confer.NoiseTransport.NoiseTransportFrame;
 import jakarta.websocket.*;
 import org.moxie.confer.proxy.attestation.AttestationException;
 import org.moxie.confer.proxy.attestation.AttestationService;
-import org.moxie.confer.proxy.producers.NoiseKeyProducer;
+import org.moxie.confer.proxy.noise.NoiseException;
+import org.moxie.confer.proxy.noise.NoiseResponder;
+import org.moxie.confer.proxy.noise.NoiseServerKeys;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import javax.crypto.BadPaddingException;
-import javax.crypto.ShortBufferException;
 import java.io.IOException;
 import java.nio.ByteBuffer;
-import java.security.NoSuchAlgorithmException;
 import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.locks.ReentrantLock;
 
 public abstract class NoiseConnectionWebsocket {
@@ -27,21 +24,23 @@ public abstract class NoiseConnectionWebsocket {
   private static final int MAX_NOISE_MESSAGE_SIZE     = 65535;
   private static final int MAX_HANDSHAKE_MESSAGE_SIZE =  4096;
 
+  private static final String PROTOCOL_PARAMETER = "noise";
+
+  private final NoiseServerKeys                     serverKeys;
   private final AttestationService                  attestationService;
   private final ObjectMapper                        mapper;
   private final NoiseTransportFramer.FrameAssembler frameAssembler;
   private final ReentrantLock                       sendLock;
 
-  private HandshakeState handshakeState;
-  private CipherState    sendCipher;
-  private CipherState    receiveCipher;
+  private NoiseResponder responder;
   private boolean        serverPayloadSent;
 
   private enum Phase {HANDSHAKE, ESTABLISHED, FAILED};
   private volatile Phase phase = Phase.HANDSHAKE;
 
-  protected NoiseConnectionWebsocket(AttestationService attestationService, ObjectMapper mapper)
+  protected NoiseConnectionWebsocket(NoiseServerKeys serverKeys, AttestationService attestationService, ObjectMapper mapper)
   {
+    this.serverKeys         = serverKeys;
     this.attestationService = attestationService;
     this.mapper             = mapper;
     this.frameAssembler     = new NoiseTransportFramer.FrameAssembler();
@@ -52,20 +51,29 @@ public abstract class NoiseConnectionWebsocket {
   public void onOpen(Session session) {
     log.info("WebSocket connection opened: {}", session.getId());
 
-    try {
-      this.handshakeState = new HandshakeState(NoiseKeyProducer.NOISE_PROTOCOL, HandshakeState.RESPONDER);
-      this.handshakeState.getLocalKeyPair().setPrivateKey(attestationService.getRawPrivateKey(), 0);
-      this.handshakeState.start();
-      this.serverPayloadSent = false;
+    Optional<NoiseResponder> responder = serverKeys.createResponder(requestedProtocol(session));
 
-      byte[] ourPublic = new byte[32];
-      this.handshakeState.getLocalKeyPair().getPublicKey(ourPublic, 0);
-
-    } catch (NoSuchAlgorithmException e) {
-      log.error("Failed to initialize Noise handshake", e);
+    if (responder.isEmpty()) {
+      log.warn("Unsupported Noise protocol requested: {}", session.getId());
       phase = Phase.FAILED;
-      closeQuiet(session, CloseReason.CloseCodes.UNEXPECTED_CONDITION, "Noise init failed");
+      closeQuiet(session, CloseReason.CloseCodes.CANNOT_ACCEPT, "Unsupported Noise protocol");
+      return;
     }
+
+    this.responder         = responder.get();
+    this.serverPayloadSent = false;
+  }
+
+  // Clients name the handshake they will speak in the connection URL. Those
+  // that predate the parameter name none.
+  private static Optional<String> requestedProtocol(Session session) {
+    List<String> requested = session.getRequestParameterMap().get(PROTOCOL_PARAMETER);
+
+    if (requested == null || requested.isEmpty()) {
+      return Optional.empty();
+    }
+
+    return Optional.of(requested.getFirst());
   }
 
   @OnClose
@@ -110,38 +118,21 @@ public abstract class NoiseConnectionWebsocket {
     try {
       byte[] in = new byte[message.remaining()];
       message.get(in);
-      handshakeState.readMessage(in, 0, in.length, new byte[0], 0);
 
-      while (true) {
-        int action = handshakeState.getAction();
+      // Serialize attestation response as JSON: {"platform": "TDX", "attestation": "..."}
+      byte[]           payload = (!serverPayloadSent) ? mapper.writeValueAsString(attestationService.getSignedAttestation()).getBytes() : new byte[0];
+      Optional<byte[]> reply   = responder.readHandshakeMessage(in, payload);
 
-        if (action == HandshakeState.WRITE_MESSAGE) {
-          byte[] packet = new byte[65535];
-          // Serialize attestation response as JSON: {"platform": "TDX", "attestation": "..."}
-          byte[] payload = (!serverPayloadSent) ? mapper.writeValueAsString(attestationService.getSignedAttestation()).getBytes() : new byte[0];
-          int wlen = (payload != null)
-                     ? handshakeState.writeMessage(packet, 0, payload, 0, payload.length)
-                     : handshakeState.writeMessage(packet, 0, null, 0, 0);           // no payload
-
-          serverPayloadSent = true;
-          session.getBasicRemote().sendBinary(ByteBuffer.wrap(packet, 0, wlen));
-        } else if (action == HandshakeState.SPLIT) {
-          CipherStatePair pair = handshakeState.split();
-
-          this.sendCipher    = pair.getSender();
-          this.receiveCipher = pair.getReceiver();
-          this.handshakeState.destroy();
-          this.handshakeState = null;
-          this.phase          = Phase.ESTABLISHED;
-          log.info("We are established");
-          break;
-        } else if (action == HandshakeState.READ_MESSAGE) {
-          break;
-        } else {
-          throw new IllegalStateException("Handshake failed");
-        }
+      if (reply.isPresent()) {
+        serverPayloadSent = true;
+        session.getBasicRemote().sendBinary(ByteBuffer.wrap(reply.get()));
       }
-    } catch (ShortBufferException | BadPaddingException | AttestationException | IOException e) {
+
+      if (responder.isEstablished()) {
+        this.phase = Phase.ESTABLISHED;
+        log.info("We are established");
+      }
+    } catch (NoiseException | AttestationException | IOException e) {
       log.warn("Handshake failed", e);
       closeQuiet(session, CloseReason.CloseCodes.UNEXPECTED_CONDITION, "Handshake failed");
       this.phase = Phase.FAILED;
@@ -149,7 +140,7 @@ public abstract class NoiseConnectionWebsocket {
   }
 
   private void handleReceiveEncryptedMessage(Session session, ByteBuffer message) {
-    if (phase != Phase.ESTABLISHED || receiveCipher == null) {
+    if (phase != Phase.ESTABLISHED || responder == null) {
       log.warn("Receive encrypted message in unexpected state");
       this.phase = Phase.FAILED;
       closeQuiet(session, CloseReason.CloseCodes.UNEXPECTED_CONDITION, "Received message in unexpected state");
@@ -161,21 +152,17 @@ public abstract class NoiseConnectionWebsocket {
       message.get(ciphertext);
 
       // 1. Transport layer: decrypt
-      byte[] frameBytes = new byte[ciphertext.length];
-      int frameBytesLength = this.receiveCipher.decryptWithAd(null, ciphertext, 0, frameBytes, 0, ciphertext.length);
+      byte[] frameBytes = responder.decrypt(ciphertext);
 
       // 2. Framing layer: decode and assemble
-      byte[] frameBytesExact = new byte[frameBytesLength];
-      System.arraycopy(frameBytes, 0, frameBytesExact, 0, frameBytesLength);
-
-      NoiseTransportFrame frame = NoiseTransportFramer.decodeFrame(frameBytesExact);
+      NoiseTransportFrame frame = NoiseTransportFramer.decodeFrame(frameBytes);
       byte[] completeMessage = frameAssembler.processFrame(frame);
 
       // 3. Application layer: handle complete message (only when all frames received)
       if (completeMessage != null) {
         onReceiveMessage(session, completeMessage);
       }
-    } catch (ShortBufferException | BadPaddingException e) {
+    } catch (NoiseException e) {
       log.warn("Decryption failed", e);
       this.phase = Phase.FAILED;
       closeQuiet(session, CloseReason.CloseCodes.UNEXPECTED_CONDITION, "Decryption failed");
@@ -196,13 +183,8 @@ public abstract class NoiseConnectionWebsocket {
 
       // 2. Transport layer: encrypt and send each frame
       for (byte[] frame : frames) {
-        byte[] ciphertext = new byte[frame.length + 16];
-        int ciphertextLength = sendCipher.encryptWithAd(null, frame, 0, ciphertext, 0, frame.length);
-
-        session.getBasicRemote().sendBinary(ByteBuffer.wrap(ciphertext, 0, ciphertextLength));
+        session.getBasicRemote().sendBinary(ByteBuffer.wrap(responder.encrypt(frame)));
       }
-    } catch (ShortBufferException e) {
-      throw new AssertionError(e);
     } catch (IllegalStateException e) {
       if (session.isOpen()) {
         throw e;

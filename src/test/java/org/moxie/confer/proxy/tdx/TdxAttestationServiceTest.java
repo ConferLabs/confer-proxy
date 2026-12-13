@@ -6,11 +6,10 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.moxie.confer.proxy.config.Config;
 import org.moxie.confer.proxy.config.ManifestInfo;
+import org.moxie.confer.proxy.noise.NoiseServerKeys;
 import org.moxie.confer.proxy.producers.ObjectMapperProducer;
 
 import java.net.URI;
-import java.security.KeyPair;
-import java.security.KeyPairGenerator;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -32,15 +31,14 @@ class TdxAttestationServiceTest {
 
   @BeforeEach
   void setUp() throws Exception {
-    Config  config  = mock(Config.class);
-    KeyPair keyPair = KeyPairGenerator.getInstance("X25519").generateKeyPair();
+    Config config = mock(Config.class);
 
     when(config.getItaUrl()).thenReturn(ITA_URL);
     when(config.getItaApiKey()).thenReturn("test-api-key");
 
     portal  = new ItaPortalStub();
     token   = ItaPortalStub.token(ItaPortalStub.CURRENT_KID);
-    service = new TdxAttestationService(keyPair,
+    service = new TdxAttestationService(NoiseServerKeys.generate(mapper),
                                         portal.httpClient(),
                                         mapper,
                                         config,
@@ -48,8 +46,8 @@ class TdxAttestationServiceTest {
                                         new ItaSigningCertificates(portal.httpClient(), mapper))
     {
       @Override
-      protected AttestationData getAttestationData(byte[] publicKey) {
-        return new AttestationData(new byte[] {1, 2, 3}, publicKey);
+      protected AttestationData getAttestationData(byte[] reportData) {
+        return new AttestationData(new byte[] {1, 2, 3});
       }
     };
 

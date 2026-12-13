@@ -11,6 +11,7 @@ import jakarta.websocket.Session;
 import jakarta.websocket.server.ServerEndpoint;
 import jakarta.ws.rs.WebApplicationException;
 import org.moxie.confer.proxy.attestation.AttestationService;
+import org.moxie.confer.proxy.noise.NoiseServerKeys;
 import org.moxie.confer.proxy.auth.WebsocketAuthenticator;
 import org.moxie.confer.proxy.entities.InvalidWebsocketRequestException;
 import org.moxie.confer.proxy.entities.WebsocketRequest;
@@ -53,9 +54,9 @@ public class WebsocketController extends NoiseConnectionWebsocket {
   private final Map<Route, WebsocketHandler> routes = new HashMap<>();
 
   @Inject
-  public WebsocketController(AttestationService attestationService, ObjectMapper mapper)
+  public WebsocketController(NoiseServerKeys serverKeys, AttestationService attestationService, ObjectMapper mapper)
   {
-    super(attestationService, mapper);
+    super(serverKeys, attestationService, mapper);
   }
 
   @PostConstruct

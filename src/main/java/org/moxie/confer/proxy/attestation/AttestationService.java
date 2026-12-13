@@ -2,13 +2,16 @@ package org.moxie.confer.proxy.attestation;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.moxie.confer.proxy.config.Config;
+import org.moxie.confer.proxy.noise.NoiseServerKeys;
 import org.moxie.confer.proxy.tdx.QuoteGenerator;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.net.http.HttpClient;
-import java.security.KeyPair;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.Objects;
 
 /**
@@ -20,18 +23,20 @@ public abstract class AttestationService {
 
   private static final Logger log = LoggerFactory.getLogger(AttestationService.class);
 
-  protected final KeyPair      serverKeyPair;
-  protected final HttpClient   httpClient;
-  protected final ObjectMapper mapper;
-  protected final Config       config;
+  private static final int REPORT_DATA_LENGTH = 64;
+
+  protected final NoiseServerKeys serverKeys;
+  protected final HttpClient      httpClient;
+  protected final ObjectMapper    mapper;
+  protected final Config          config;
 
   private AttestationResponse cachedAttestation;
 
-  protected AttestationService(KeyPair serverKeyPair, HttpClient httpClient, ObjectMapper mapper, Config config) {
-    this.serverKeyPair = serverKeyPair;
-    this.httpClient    = httpClient;
-    this.mapper        = mapper;
-    this.config        = config;
+  protected AttestationService(NoiseServerKeys serverKeys, HttpClient httpClient, ObjectMapper mapper, Config config) {
+    this.serverKeys = serverKeys;
+    this.httpClient = httpClient;
+    this.mapper     = mapper;
+    this.config     = config;
   }
 
   /**
@@ -49,43 +54,6 @@ public abstract class AttestationService {
     log.info("Generating new {} attestation", getPlatformType());
     cachedAttestation = generateAttestation();
     return cachedAttestation;
-  }
-
-  /**
-   * Get the raw server public key used in the Noise protocol.
-   * This key is embedded in the attestation report_data for binding.
-   *
-   * @return 32-byte X25519 public key
-   */
-  public byte[] getRawPublicKey() {
-    if (serverKeyPair.getPublic() instanceof java.security.interfaces.XECPublicKey xecKey) {
-      byte[] uArr = xecKey.getU().toByteArray();
-      byte[] raw  = new byte[32];
-
-      // Reverse byte order: BigInteger is big-endian, X25519 uses little-endian
-      for (int i = 0; i < uArr.length && i < 32; i++) {
-        raw[i] = uArr[uArr.length - 1 - i];
-      }
-
-      return raw;
-    }
-
-    throw new IllegalStateException("Expected XECPublicKey but got: " + serverKeyPair.getPublic().getClass());
-  }
-
-  /**
-   * Get the raw server private key used in the Noise protocol.
-   *
-   * @return 32-byte X25519 private key
-   */
-  public byte[] getRawPrivateKey() {
-    if (serverKeyPair.getPrivate() instanceof java.security.interfaces.XECPrivateKey xecKey) {
-      return xecKey.getScalar().orElseThrow(() ->
-        new IllegalStateException("Cannot extract scalar from XECPrivateKey")
-      );
-    }
-
-    throw new IllegalStateException("Expected XECPrivateKey but got: " + serverKeyPair.getPrivate().getClass());
   }
 
   /**
@@ -119,49 +87,58 @@ public abstract class AttestationService {
   public abstract String getPlatformType();
 
   /**
-   * Create 64-byte report data containing the public key.
-   * Used by both TDX and SEV-SNP attestation.
+   * Create the 64-byte report data that binds the attestation to the server's
+   * Noise keys:
    *
-   * @param publicKey 32-byte X25519 public key
-   * @return 64-byte report data with public key in first 32 bytes
+   *   bytes  0-31: the X25519 public key, read by clients that predate the manifest
+   *   bytes 32-63: SHA-256 of the Noise key manifest
+   *
+   * Clients in the field read these positions, so the layout is fixed. A new
+   * key is a new manifest entry.
+   *
+   * @return 64-byte report data
    */
-  protected byte[] createReportData(byte[] publicKey) {
-    byte[] reportData = new byte[64];
-    System.arraycopy(publicKey, 0, reportData, 0, publicKey.length);
-    return reportData;
+  protected byte[] createReportData() {
+    try {
+      byte[] reportData     = new byte[REPORT_DATA_LENGTH];
+      byte[] x25519Key      = serverKeys.getLegacyPublicKey();
+      byte[] manifestDigest = MessageDigest.getInstance("SHA-256").digest(serverKeys.getManifest().getBytes(StandardCharsets.UTF_8));
+
+      System.arraycopy(x25519Key,      0, reportData, 0,                x25519Key.length);
+      System.arraycopy(manifestDigest, 0, reportData, x25519Key.length, manifestDigest.length);
+
+      return reportData;
+    } catch (NoSuchAlgorithmException e) {
+      throw new AssertionError("SHA-256 algorithm not available", e);
+    }
   }
 
   /**
    * Get attestation data by generating a quote using the TSM interface.
    *
-   * @param publicKey Server's X25519 public key
-   * @return Attestation data containing the quote and public key
+   * @param reportData 64 bytes for the quote to attest to
+   * @return Attestation data containing the quote
    * @throws AttestationException if quote generation fails
    */
-  protected AttestationData getAttestationData(byte[] publicKey) throws AttestationException {
+  protected AttestationData getAttestationData(byte[] reportData) throws AttestationException {
     try {
-      Objects.requireNonNull(publicKey, "Public key cannot be null");
+      Objects.requireNonNull(reportData, "Report data cannot be null");
 
-      byte[]         reportData     = createReportData(publicKey);
       QuoteGenerator quoteGenerator = new QuoteGenerator(reportData);
       byte[]         quote          = quoteGenerator.generateQuote();
 
-      return new AttestationData(quote, publicKey);
+      return new AttestationData(quote);
     } catch (IOException e) {
       throw new AttestationException(e);
     }
   }
 
   /**
-   * Data holder for attestation quote and public key.
+   * Data holder for an attestation quote.
    */
-  public record AttestationData(byte[] quote, byte[] publicKey) {
+  public record AttestationData(byte[] quote) {
     public String getBase64Quote() {
       return new String(java.util.Base64.getEncoder().encode(quote));
-    }
-
-    public String getBase64Key() {
-      return new String(java.util.Base64.getEncoder().encode(publicKey));
     }
   }
 }
